@@ -1,5 +1,5 @@
-import datetime
 import json
+import logging
 import os
 import re
 import shutil
@@ -8,30 +8,53 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-
 import mss
 import numpy as np
 import requests
 from PySide6 import QtCore, QtGui, QtWidgets
 
-DEBUG_MODE = False # Set to True to enable debug prints
-GEOMETRY_POLL_MS = 200 # how often to check Minecraft geometry (ms). Default is 0.2s (200 ms). Higher = lower cpu usage.
-
 # Program Version
 APP_VERSION = "v1.2.1"
 
+GEOMETRY_POLL_MS = 200 # How often to check Minecraft geometry (ms). Default is 0.2s (200 ms). Higher = lower cpu usage.
+
+# Do not edit this. You are supposed to edit eye zoom resolution by running "xeyesee --settings"
 DEFAULT_ZOOM = (384, 16384, 768, -7652)
-DEFAULT_SOURCE_WIDTH = 60
 
 CONFIG_DIR = os.path.expanduser("~/.config/xEyeSee")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "info.json")
 
-def log(*args, force=False):
-    if DEBUG_MODE or force:
-        timestamp = datetime.datetime.now().strftime("[%H:%M:%S]")
-        msg = " ".join(map(str, args))
-        sys.stdout.write(f"{timestamp} {msg}\n")
-        sys.stdout.flush()
+def read_config_for_debug_mode():
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    data = {}
+
+    if os.path.isfile(CONFIG_PATH):
+        try:
+            with open(CONFIG_PATH, "r") as f:
+                data = json.load(f)
+        except Exception:
+            logger.exception("Failed to read the config file")
+            data = {}
+    DEBUG_MODE = data.get("debug_mode")
+
+    return DEBUG_MODE
+
+DEBUG_MODE = read_config_for_debug_mode()
+
+if DEBUG_MODE:
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format="[%(asctime)s] %(levelname)s %(filename)s:%(lineno)d - %(message)s",
+        datefmt="%H:%M:%S",
+    )
+else:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="[%(asctime)s] %(levelname)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+logger = logging.getLogger(__name__)
 
 def get_latest_github_release_version():
     url = "https://api.github.com/repos/qMaxXen/xEyeSee/releases/latest"
@@ -111,7 +134,7 @@ def check_and_update(current_version):
             os.remove(archive_path)
             shutil.rmtree(tmpdir, ignore_errors=True)
         except Exception:
-            pass
+            logger.exception("Failed to clean up temp files")
 
         body = data.get("body", "").strip()
         if body:
@@ -136,11 +159,8 @@ def check_and_update(current_version):
             print("[Updater] Rate limit hit, skipping automatic update.")
             return
         print(f"[Updater] HTTP error when checking for updates: {he}")
-    except Exception as e:
-        print(f"[Updater] Update failed: {e}")
-
-# ---------------------- AUTO UPDATER - END ----------------------
-
+    except Exception:
+        logger.exception("[Updater] Update failed")
 
 def check_for_update(current_version):
     latest_version = get_latest_github_release_version()
@@ -148,7 +168,10 @@ def check_for_update(current_version):
         return latest_version
     return None
 
-def load_or_init_config():
+
+# ---------------------- AUTO UPDATER - END ----------------------
+
+def load_or_make_config():
     os.makedirs(CONFIG_DIR, exist_ok=True)
     data = {}
 
@@ -157,41 +180,37 @@ def load_or_init_config():
             with open(CONFIG_PATH, "r") as f:
                 data = json.load(f)
         except Exception:
+            logger.exception("Failed to read the config file")
             data = {}
 
-    geom = data.get("eyezoom_resolution")
-    fps_in_file = data.get("framerate", None)
-    source_width_in_file = data.get("source_width", None)
+    resolution_setting = data.get("eyezoom_resolution")
+    framerate_setting = data.get("framerate", None)
+    source_width_setting = data.get("source_width", None)
 
-    if geom and all(k in geom for k in ("zoom_w", "zoom_h", "zoom_x", "zoom_y")) and isinstance(fps_in_file, int) and isinstance(source_width_in_file, int):
-        w = int(geom.get("zoom_w", DEFAULT_ZOOM[0]))
-        h = int(geom.get("zoom_h", DEFAULT_ZOOM[1]))
-        x = int(geom.get("zoom_x", DEFAULT_ZOOM[2]))
-        y = int(geom.get("zoom_y", DEFAULT_ZOOM[3]))
-        fps = int(fps_in_file)
-        src_w = int(source_width_in_file)
-        debug = data.get("debug_mode", False)
+    if resolution_setting and all(k in resolution_setting for k in ("zoom_w", "zoom_h", "zoom_x", "zoom_y")) and isinstance(framerate_setting, int) and isinstance(source_width_setting, int):
+        w = int(resolution_setting.get("zoom_w", DEFAULT_ZOOM[0]))
+        h = int(resolution_setting.get("zoom_h", DEFAULT_ZOOM[1]))
+        x = int(resolution_setting.get("zoom_x", DEFAULT_ZOOM[2]))
+        y = int(resolution_setting.get("zoom_y", DEFAULT_ZOOM[3]))
+        fps = int(framerate_setting)
+        src_w = int(source_width_setting)
 
-        global DEBUG_MODE
-        DEBUG_MODE = debug
-
-        if DEBUG_MODE:
-            log(f"Configuration Loaded from {CONFIG_PATH}")
-            log(f"Eye zoom resolution: {w}x{h}+{x},{y}")
-            log(f"Framerate: {fps} FPS")
-            log(f"Source width: {src_w}")
-            log(f"Debug mode: {'Enabled' if debug else 'Disabled'}")
-            log("You can change these values by running: xeyesee --settings\n")
+        logger.debug(f"Configuration Loaded from {CONFIG_PATH}")
+        logger.debug(f"Eye zoom resolution: {w}x{h}+{x},{y}")
+        logger.debug(f"Framerate: {fps} FPS")
+        logger.debug(f"Source width: {src_w}")
+        logger.debug(f"Debug mode: {'Enabled' if DEBUG_MODE else 'Disabled'}")
+        logger.debug("You can change these values by running: xeyesee --settings\n")
 
         return (w, h, x, y, fps, src_w)
 
-    if geom and all(k in geom for k in ("zoom_w", "zoom_h", "zoom_x", "zoom_y")):
-        w = int(geom.get("zoom_w", DEFAULT_ZOOM[0]))
-        h = int(geom.get("zoom_h", DEFAULT_ZOOM[1]))
-        x = int(geom.get("zoom_x", DEFAULT_ZOOM[2]))
-        y = int(geom.get("zoom_y", DEFAULT_ZOOM[3]))
-        if DEBUG_MODE:
-            print(f"Found existing eye zoom resolution in config: {w}x{h}+{x},{y}")
+    if resolution_setting and all(k in resolution_setting for k in ("zoom_w", "zoom_h", "zoom_x", "zoom_y")):
+        w = int(resolution_setting.get("zoom_w", DEFAULT_ZOOM[0]))
+        h = int(resolution_setting.get("zoom_h", DEFAULT_ZOOM[1]))
+        x = int(resolution_setting.get("zoom_x", DEFAULT_ZOOM[2]))
+        y = int(resolution_setting.get("zoom_y", DEFAULT_ZOOM[3]))
+
+        logger.debug(f"Found existing eye zoom resolution in config: {w}x{h}+{x},{y}")
 
 
 
@@ -214,10 +233,9 @@ def load_or_init_config():
                     print("Invalid format. Please try again.")
                     print("Format should be: WxH+X,Y (e.g., 384x16384+768,-7652)\n")
 
-    if isinstance(fps_in_file, int) and fps_in_file > 0:
-        fps = fps_in_file
-        if DEBUG_MODE:
-            print(f"Found existing framerate in config: {fps} FPS")
+    if isinstance(framerate_setting, int) and framerate_setting > 0:
+        fps = framerate_setting
+        logger.debug(f"Found existing framerate in config: {fps} FPS")
     else:
         while True:
             fps_resp = input("Enter the framerate at which the projector will be displayed (default 60): ").strip()
@@ -233,14 +251,13 @@ def load_or_init_config():
             except ValueError:
                 print("Invalid input. Please enter a number (e.g. 30, 60).")
 
-    if isinstance(source_width_in_file, int) and source_width_in_file in (30, 60):
-        source_width = source_width_in_file
-        if DEBUG_MODE:
-            print(f"Found existing source width in config: {source_width}")
+    if isinstance(source_width_setting, int) and source_width_setting in (30, 60):
+        source_width = source_width_setting
+        logger.debug(f"Found existing source width in config: {source_width}")
     else:
         print("Would you like to use source width 60 or 30?")
-        print("  • 60 (default): Standard zoom level")
-        print("  • 30: Allows for a more zoomed-in projector")
+        print("  - 60 (default): Standard zoom level")
+        print("  - 30: Allows for a more zoomed-in projector")
         while True:
             src_resp = input("Enter source width (30 or 60, default 60): ").strip()
             if src_resp == "":
@@ -283,7 +300,7 @@ def load_or_init_config():
     return w, h, x, y, int(fps), int(source_width)
 
 
-TARGET_W, TARGET_H, TARGET_X, TARGET_Y, TARGET_FPS, TARGET_SOURCE_WIDTH = load_or_init_config()
+TARGET_W, TARGET_H, TARGET_X, TARGET_Y, TARGET_FPS, TARGET_SOURCE_WIDTH = load_or_make_config()
 
 if os.environ.get("XDG_SESSION_TYPE") == "wayland":
     print("ERROR: Wayland session detected. xEyeSee only works on X11.")
@@ -309,8 +326,6 @@ if latest:
     else:
         print("Skipping update. Continuing with current version", APP_VERSION, "\n")
 
-
-
 missing = []
 found = []
 for cmd in ("wmctrl", "xwininfo"):
@@ -319,8 +334,8 @@ for cmd in ("wmctrl", "xwininfo"):
     else:
         found.append(cmd)
 
-if DEBUG_MODE and found:
-    print(f"Required utilitie(s) found: {', '.join(found)}")
+if found:
+    logger.debug(f"Required utilitie(s) found: {', '.join(found)}")
 
 if missing:
     print(f"Error: Required command(s) not found: {', '.join(missing)}")
@@ -333,18 +348,17 @@ if missing:
 
 PREVIEW_H = 600
 
-OVERLAY_PATH = os.path.join(os.path.dirname(__file__), "overlay.png")
+OVERLAY_IMAGE_PATH = os.path.join(os.path.dirname(__file__), "overlay.png")
 
-if not os.path.isfile(OVERLAY_PATH):
-    print("Error: overlay.png is missing! Redownload the program from:")
-    print("  https://github.com/qMaxXen/xEyeSee/releases")
+if not os.path.isfile(OVERLAY_IMAGE_PATH):
+    print("Error: overlay.png is missing. Redownload the program from:")
+    print("  https://github.com/qMaxXen/xEyeSee/releases/latest")
     input("Press Enter to close...")
     sys.exit(1)
 else:
-    if DEBUG_MODE:
-        print(f"Overlay found at: {OVERLAY_PATH}\n")
+    logger.debug(f"Overlay image found at: {OVERLAY_IMAGE_PATH}\n")
 
-class MinecraftViewer(QtWidgets.QWidget):
+class Projector(QtWidgets.QWidget):
     def __init__(self, x, y, w, h, fps=20):
         super().__init__()
         self.setWindowTitle("xEyeSee")
@@ -364,13 +378,13 @@ class MinecraftViewer(QtWidgets.QWidget):
         self.label = QtWidgets.QLabel(self)
         self.label.setScaledContents(False)
 
-        self.overlay_label = QtWidgets.QLabel(self)
-        self.overlay_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
-        self.overlay_label.setScaledContents(False)
-        self.overlay_label.setAlignment(QtCore.Qt.AlignCenter)
+        self.overlay_image_label = QtWidgets.QLabel(self)
+        self.overlay_image_label.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.overlay_image_label.setScaledContents(False)
+        self.overlay_image_label.setAlignment(QtCore.Qt.AlignCenter)
 
-        self.overlay_src = (
-            QtGui.QPixmap(OVERLAY_PATH) if os.path.exists(OVERLAY_PATH) else None
+        self.overlay_image_src = (
+            QtGui.QPixmap(OVERLAY_IMAGE_PATH) if os.path.exists(OVERLAY_IMAGE_PATH) else None
         )
 
         self.sct = mss.MSS()
@@ -385,15 +399,15 @@ class MinecraftViewer(QtWidgets.QWidget):
 
     def _recalc_and_position(self):
         SRC_W, SRC_H = TARGET_SOURCE_WIDTH, 580
-        wx, wy = self.window_geom["left"], self.window_geom["top"]
-        ww, wh = self.window_geom["width"], self.window_geom["height"]
-        tx = wx + (ww - SRC_W) // 2
-        ty = wy + (wh - SRC_H) // 2
+        window_x, window_y = self.window_geom["left"], self.window_geom["top"]
+        window_w, window_h = self.window_geom["width"], self.window_geom["height"]
+        capture_x = window_x + (window_w - SRC_W) // 2
+        capture_y = window_y + (window_h - SRC_H) // 2
 
         monitors = self.sct.monitors[1:]
         target_mon = monitors[0]
-        window_center_x = wx + ww // 2
-        window_center_y = wy + wh // 2
+        window_center_x = window_x + window_w // 2
+        window_center_y = window_y + window_h // 2
 
         for m in monitors:
             if (m["left"] <= window_center_x < m["left"] + m["width"] and
@@ -401,40 +415,36 @@ class MinecraftViewer(QtWidgets.QWidget):
                 target_mon = m
                 break
 
-        tx = max(target_mon["left"], min(tx, target_mon["left"] + target_mon["width"] - SRC_W))
-        ty = max(target_mon["top"], min(ty, target_mon["top"] + target_mon["height"] - SRC_H))
+        capture_x = max(target_mon["left"], min(capture_x, target_mon["left"] + target_mon["width"] - SRC_W))
+        capture_y = max(target_mon["top"], min(capture_y, target_mon["top"] + target_mon["height"] - SRC_H))
 
-        self.capture_region = {"top": ty, "left": tx, "width": SRC_W, "height": SRC_H}
+        self.capture_region = {"top": capture_y, "left": capture_x, "width": SRC_W, "height": SRC_H}
 
-        space_on_left = wx - target_mon["left"]
+        space_on_left = window_x - target_mon["left"]
         preview_w = max(1, min(space_on_left, target_mon["width"]))
         preview_h = min(PREVIEW_H, target_mon["height"])
 
         self.setFixedSize(preview_w, preview_h)
         self.label.setGeometry(0, 0, preview_w, preview_h)
-        self.overlay_label.setGeometry(0, 0, preview_w, preview_h)
+        self.overlay_image_label.setGeometry(0, 0, preview_w, preview_h)
 
-        desired_x = target_mon["left"]
-        desired_y = wy + (wh - preview_h) // 2
+        projector_x = target_mon["left"]
+        projector_y = window_y + (window_h - preview_h) // 2
 
-        desired_y = max(target_mon["top"], min(desired_y, target_mon["top"] + target_mon["height"] - preview_h))
+        projector_y = max(target_mon["top"], min(projector_y, target_mon["top"] + target_mon["height"] - preview_h))
 
-        self.move(desired_x, desired_y)
+        self.move(projector_x, projector_y)
 
-        if self.overlay_src:
-            overlay_pix = self.overlay_src.scaled(
+        if self.overlay_image_src:
+            overlay_image_pix = self.overlay_image_src.scaled(
                 preview_w, preview_h,
                 QtCore.Qt.KeepAspectRatio,
                 QtCore.Qt.SmoothTransformation
             )
-            self.overlay_label.setPixmap(overlay_pix)
+            self.overlay_image_label.setPixmap(overlay_image_pix)
 
-        log(
-            f"Monitor: {target_mon['width']}x{target_mon['height']}@({target_mon['left']},{target_mon['top']})"
-        )
-        log(
-            f"Capture {SRC_W}×{SRC_H} @({tx},{ty}), preview {preview_w}×{preview_h} @({desired_x},{desired_y})"
-        )
+        logger.debug(f"Monitor: {target_mon['width']}x{target_mon['height']}@({target_mon['left']},{target_mon['top']})")
+        logger.debug(f"Capture {SRC_W}×{SRC_H} @({capture_x},{capture_y}), preview {preview_w}×{preview_h} @({projector_x},{projector_y})")
 
     def get_minecraft_window_title(self):
         try:
@@ -442,11 +452,10 @@ class MinecraftViewer(QtWidgets.QWidget):
             for line in out.splitlines():
                 if '*' in line and "Minecraft" in line:
                     title = line.split(maxsplit=3)[-1]
-                    if DEBUG_MODE:
-                        log(f"Found Minecraft instance: {title}")
+                    logger.debug(f"Found Minecraft instance: {title}")
                     return title
         except subprocess.CalledProcessError:
-            pass
+            logger.exception("Failed to find Minecraft instance")
         return None
 
     def get_geometry_from_xwininfo(self, window_name):
@@ -463,20 +472,20 @@ class MinecraftViewer(QtWidgets.QWidget):
             else:
                 raw_match = re.search(r"-geometry\s+(\S+)", out)
                 raw_geom = raw_match.group(1) if raw_match else "(not found in output)"
-                log(f"Regex did not match geometry string: '{raw_geom}'", force=True)
+                logger.debug(f"Regex did not match geometry string: '{raw_geom}'")
                 return None
-        except subprocess.CalledProcessError as e:
-            log(f"xwininfo failed for '{window_name}': {(e.output or '').strip()}", force=True)
+        except subprocess.CalledProcessError:
+            logger.exception(f"xwininfo failed for '{window_name}'")
             return None
 
     def check_minecraft_geometry(self):
         title = self.get_minecraft_window_title()
         if not title:
-            log("Waiting for Minecraft window...")
+            logger.debug("Waiting for Minecraft window...")
             return
         geo = self.get_geometry_from_xwininfo(title)
         if not geo:
-            log(f"Failed to get geometry for: {title}")
+            logger.debug(f"Failed to get geometry for: {title}")
             return
 
         x, y, w, h = geo
@@ -487,14 +496,14 @@ class MinecraftViewer(QtWidgets.QWidget):
             self.window_geom["height"]
         )
         if old != (x, y, w, h):
-            log(f"Window moved/resized: {w}x{h}+{x},{y}")
+            logger.debug(f"Window moved/resized: {w}x{h}+{x},{y}")
             self.window_geom = {"top": y, "left": x, "width": w, "height": h}
 
 
         if (w, h, x, y) == (TARGET_W, TARGET_H, TARGET_X, TARGET_Y):
             if not self.active:
                 self.active = True
-                log(f"Eye zoom resolution matched ({w}x{h}+{x},{y}). Displaying eye measuring projector.")
+                logger.debug(f"Eye zoom resolution matched ({w}x{h}+{x},{y}). Displaying eye measuring projector.")
             self._recalc_and_position()
             self.show()
             QtCore.QTimer.singleShot(50, self._recalc_and_position)
@@ -502,7 +511,7 @@ class MinecraftViewer(QtWidgets.QWidget):
         else:
             if self.active:
                 self.active = False
-                log(f"Resolution is {w}x{h}+{x},{y} but expected {TARGET_W}x{TARGET_H}+{TARGET_X},{TARGET_Y}. Hiding projector.")
+                logger.debug(f"Resolution is {w}x{h}+{x},{y} but expected {TARGET_W}x{TARGET_H}+{TARGET_X},{TARGET_Y}. Hiding projector.")
                 self.hide()
 
     def update_frame(self):
@@ -514,8 +523,7 @@ class MinecraftViewer(QtWidgets.QWidget):
             rgb = arr[..., ::-1]
 
             h, w, ch = rgb.shape
-            qimg = QtGui.QImage(rgb.tobytes(), w, h, ch*w,
-                                QtGui.QImage.Format_RGB888)
+            qimg = QtGui.QImage(rgb.tobytes(), w, h, ch*w, QtGui.QImage.Format_RGB888)
             pix = QtGui.QPixmap.fromImage(qimg)
 
             preview_w, preview_h = self.width(), self.height()
@@ -525,12 +533,12 @@ class MinecraftViewer(QtWidgets.QWidget):
                 QtCore.Qt.FastTransformation
             )
             self.label.setPixmap(scaled)
-        except Exception as e:
-            log("Frame grab error:", e)
+        except Exception:
+            logger.exception("Frame grab error")
 
 if __name__ == "__main__":
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     app = QtWidgets.QApplication(sys.argv)
-    viewer = MinecraftViewer(0, 0, 100, 100, fps=TARGET_FPS)
-    viewer.hide()
+    projector = Projector(0, 0, 100, 100, fps=TARGET_FPS)
+    projector.hide()
     sys.exit(app.exec())
