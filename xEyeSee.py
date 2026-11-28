@@ -14,7 +14,7 @@ import requests
 from PySide6 import QtCore, QtGui, QtWidgets
 
 # Program Version
-APP_VERSION = "v1.2.1"
+APP_VERSION = "v1.2.2"
 
 GEOMETRY_POLL_MS = 200 # How often to check Minecraft geometry (ms). Default is 0.2s (200 ms). Higher = lower cpu usage.
 
