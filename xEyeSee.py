@@ -24,6 +24,8 @@ DEFAULT_ZOOM = (384, 16384, 768, -7652)
 CONFIG_DIR = os.path.expanduser("~/.config/xEyeSee")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "info.json")
 
+logger = logging.getLogger(__name__)
+
 def read_config_for_debug_mode():
     os.makedirs(CONFIG_DIR, exist_ok=True)
     data = {}
@@ -53,8 +55,6 @@ else:
         format="[%(asctime)s] %(levelname)s: %(message)s",
         datefmt="%H:%M:%S",
     )
-
-logger = logging.getLogger(__name__)
 
 def get_latest_github_release_version():
     url = "https://api.github.com/repos/qMaxXen/xEyeSee/releases/latest"
